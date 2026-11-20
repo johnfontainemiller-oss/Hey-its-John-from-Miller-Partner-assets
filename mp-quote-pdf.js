@@ -11,6 +11,21 @@
    NOTE: this file deliberately contains no angle-bracket tag text anywhere,
    including in comments, because page builders mangle it.
 
+   v9 changes:
+     - Team-sourced leads. A link carrying utm_source set to a team tag (for
+       example utm_source=chris) marks every enquiry from that browser as
+       sourced by that person for CFG.ownerDays, even if the prospect comes
+       back later through Google or by typing the address. utm_medium and
+       utm_campaign are kept as the channel and referrer name, for example
+       utm_source=chris, utm_medium=linkedin or utm_medium=referral with
+       utm_campaign=smith-accountants. The team tag now wins over the
+       referring site, so a click from LinkedIn is no longer reduced to
+       just LinkedIn.
+     - Adds a sourced_by hidden field (team member and channel, or Website),
+       prints Sourced by at the top of the PDF source line, prefixes the email
+       subject with the team member in square brackets, and adds sourced_by
+       to the GA4 event.
+
    v8 changes:
      - Records where each enquiry came from. On every page view the module
        notes the referring site (host only), any utm_source tag and the first
@@ -110,6 +125,11 @@
     // Lead source attribution (v8).
     sourceTracking: true,
     sourceFirstTouchDays: 90,
+
+    // Team-sourced leads (v9). utm_source values that belong to a team
+    // member, and how long a sourced browser stays credited to them.
+    teamTags: { chris: 'Chris' },
+    ownerDays: 365,
 
     debug: false
   };
@@ -1045,6 +1065,7 @@
      ------------------------------------------------------------------ */
   var SRC_KEY_VISIT = 'mpLeadVisit';
   var SRC_KEY_FIRST = 'mpLeadFirst';
+  var SRC_KEY_OWNER = 'mpLeadOwner';
 
   var SOURCE_RULES = [
     [/(^|\.)chatgpt\.com$|(^|\.)openai\.com$/, 'ChatGPT'],
@@ -1099,8 +1120,41 @@
     try { return (new URLSearchParams(window.location.search).get('utm_source') || '').slice(0, 60); } catch (e) { return ''; }
   }
 
+  function urlParam(k) {
+    try { return (new URLSearchParams(window.location.search).get(k) || '').slice(0, 60); } catch (e) { return ''; }
+  }
+
+  function tidyTag(v) {
+    return String(v || '').replace(/[-_+]+/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
+  }
+
+  // Team member named by the current URL, with channel and campaign.
+  function teamTouch() {
+    var tag = utmSource().toLowerCase();
+    var name = CFG.teamTags && Object.prototype.hasOwnProperty.call(CFG.teamTags, tag) ? CFG.teamTags[tag] : '';
+    if (!name) return null;
+    var medium = tidyTag(urlParam('utm_medium'));
+    var campaign = tidyTag(urlParam('utm_campaign'));
+    var label = name + (medium ? ' - ' + medium : '') + (campaign ? ': ' + campaign : '');
+    return { owner: name, label: label.slice(0, 120), at: Date.now() };
+  }
+
+  function recordOwner() {
+    var t = teamTouch();
+    if (t) srcWrite('first', SRC_KEY_OWNER, t);
+  }
+
+  function ownerOf() {
+    var o = srcRead('first', SRC_KEY_OWNER);
+    if (o && o.owner && (Date.now() - (o.at || 0)) <= CFG.ownerDays * 86400000) return o;
+    return null;
+  }
+
   function classify(host, utm) {
     var i;
+    var team = utm ? teamTouch() : null;
+    if (team) return team.label;
     if (utm) {
       for (i = 0; i < UTM_RULES.length; i++) if (UTM_RULES[i][0].test(utm)) return UTM_RULES[i][1];
     }
@@ -1126,6 +1180,7 @@
 
   function recordSource() {
     if (!CFG.sourceTracking) return;
+    recordOwner();
     var touch = currentTouch();
     if (!touch) {
       // Internal navigation. Make sure a visit record exists even if storage
@@ -1149,7 +1204,9 @@
   function leadSource() {
     var visit = srcRead('visit', SRC_KEY_VISIT) || currentTouch() || { source: 'Direct / unknown', referrer: '', landing: window.location.pathname };
     var first = srcRead('first', SRC_KEY_FIRST) || visit;
+    var owner = ownerOf();
     return {
+      sourced_by: owner ? owner.label : 'Website',
       lead_source: visit.source || '',
       lead_referrer: visit.referrer || '',
       landing_page: visit.landing || '',
@@ -1162,7 +1219,8 @@
   function sourceLine() {
     if (!CFG.sourceTracking) return '';
     var s = leadSource();
-    var line = 'Source: ' + s.lead_source + '  |  Landed on ' + s.landing_page;
+    var line = (s.sourced_by !== 'Website' ? 'Sourced by: ' + s.sourced_by + '  |  ' : '') +
+      'Source: ' + s.lead_source + '  |  Landed on ' + s.landing_page;
     if (s.first_source && (s.first_source !== s.lead_source || s.first_landing_page !== s.landing_page)) {
       line += '  |  First visit: ' + s.first_source + ', ' + s.first_landing_page;
     }
@@ -1207,7 +1265,8 @@
         form_destination: endpoint,
         pdf_attached: attached ? 'yes' : 'no',
         page_path: window.location.pathname,
-        lead_source: CFG.sourceTracking ? leadSource().lead_source.slice(0, 100) : ''
+        lead_source: CFG.sourceTracking ? leadSource().lead_source.slice(0, 100) : '',
+        sourced_by: CFG.sourceTracking ? leadSource().sourced_by.slice(0, 100) : ''
       });
       log('GA4 event sent:', CFG.analyticsEventName, name);
     } catch (err) {
@@ -1282,7 +1341,9 @@
             var subj = form.querySelector('input[name="_subject"]');
             if (subj) {
               var proposer = proposerOf(form);
-              subj.value = formTitle(form) + (proposer ? ' - ' + proposer : '') + ' - ' + todayUK();
+              var who = CFG.sourceTracking ? ownerOf() : null;
+              subj.value = (who ? '[' + String(who.owner).toUpperCase() + '] ' : '') +
+                formTitle(form) + (proposer ? ' - ' + proposer : '') + ' - ' + todayUK();
             }
           }
 
