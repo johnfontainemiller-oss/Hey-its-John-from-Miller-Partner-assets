@@ -1,5 +1,5 @@
 /*
-  Miller & Partner - quote form exit callback (mp-exit-callback.js) v2
+  Miller & Partner - quote form exit callback (mp-exit-callback.js) v3
   Shows a "Form too long?" callback box when someone has started a quote form
   and then tries to leave the page without submitting it.
   Desktop: cursor moves up into the header/nav area, leaves the window, or the
@@ -149,12 +149,21 @@
 
   function navZone() {
     var best = 0;
-    var cands = document.querySelectorAll('header, nav, [class*="mpn"], [class*="header"], [id*="header"]');
-    for (var i = 0; i < cands.length && i < 60; i++) {
+    var cands = document.querySelectorAll('header, nav, .mpn-wrap, .mpn-main, [class*="topbar"], [class*="top-bar"], [class*="header"], [id*="header"]');
+    for (var i = 0; i < cands.length && i < 80; i++) {
       var r = cands[i].getBoundingClientRect();
-      if (r.height > 0 && r.height < 260 && r.top < 30 && r.bottom > best && r.bottom < 260) best = r.bottom;
+      if (r.height > 0 && r.height < 240 && r.bottom > 0 && r.top < 220 && r.bottom > best && r.bottom < 300) best = r.bottom;
     }
     return Math.max(best || CFG.navZoneFallback, 60);
+  }
+
+  function inNav(t) {
+    return !!(t && t.closest && t.closest('.mpn-wrap, .mpn-main, .mpn-nav, header, nav'));
+  }
+
+  function onMouseOver(e) {
+    if (state.modal) return;
+    if (inNav(e.target) && canShow()) show('nav_hover');
   }
 
   function onMouseMove(e) {
@@ -382,6 +391,7 @@
   document.addEventListener('submit', onSubmit, true);
   document.addEventListener('mouseout', onMouseOut);
   document.addEventListener('mousemove', onMouseMove, { passive: true });
+  document.addEventListener('mouseover', onMouseOver, { passive: true });
   document.addEventListener('click', onLinkClick, true);
   window.addEventListener('popstate', onPopState);
 
