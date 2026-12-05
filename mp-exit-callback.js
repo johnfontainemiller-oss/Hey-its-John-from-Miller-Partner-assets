@@ -1,8 +1,9 @@
 /*
-  Miller & Partner - quote form exit callback (mp-exit-callback.js) v1
+  Miller & Partner - quote form exit callback (mp-exit-callback.js) v2
   Shows a "Form too long?" callback box when someone has started a quote form
   and then tries to leave the page without submitting it.
-  Desktop: cursor leaves the top of the window. Mobile: back button.
+  Desktop: cursor moves up into the header/nav area, leaves the window, or the
+  visitor clicks any link off the page. Mobile: back button or link tap.
   Shown once per browser session. Sends to Formspree only if the visitor
   asks for a call. Fires GA4 events callback_popup_shown and callback_request.
   Written with no tag-like text so it is safe anywhere.
@@ -14,7 +15,8 @@
   var CFG = {
     endpoint: 'https://formspree.io/f/mjyyrbbb',
     sessionKey: 'mpExitCbShown',
-    minArmDelayMs: 4000,
+    minArmDelayMs: 800,
+    navZoneFallback: 140,
     debug: false
   };
 
@@ -25,7 +27,9 @@
     startedAt: 0,
     shown: false,
     historyArmed: false,
-    modal: null
+    modal: null,
+    pendingHref: null,
+    lastY: null
   };
 
   function log() { if (CFG.debug && window.console) console.log.apply(console, ['[MPExitCallback]'].concat([].slice.call(arguments))); }
@@ -143,6 +147,46 @@
     if (canShow()) show('desktop_exit');
   }
 
+  function navZone() {
+    var best = 0;
+    var cands = document.querySelectorAll('header, nav, [class*="mpn"], [class*="header"], [id*="header"]');
+    for (var i = 0; i < cands.length && i < 60; i++) {
+      var r = cands[i].getBoundingClientRect();
+      if (r.height > 0 && r.height < 260 && r.top < 30 && r.bottom > best && r.bottom < 260) best = r.bottom;
+    }
+    return Math.max(best || CFG.navZoneFallback, 60);
+  }
+
+  function onMouseMove(e) {
+    var y = e.clientY;
+    var prev = state.lastY;
+    state.lastY = y;
+    if (prev === null || y >= prev) return;
+    if (y <= navZone() && canShow()) show('nav_zone');
+  }
+
+  function leavesPage(a) {
+    var h = a.getAttribute('href') || '';
+    if (!h || h.charAt(0) === '#' || /^(tel:|mailto:|sms:|javascript:)/i.test(h)) return false;
+    if (a.target === '_blank') return false;
+    try {
+      var u = new URL(a.href, location.href);
+      if (u.pathname === location.pathname && u.host === location.host) return false;
+    } catch (x) { return false; }
+    return true;
+  }
+
+  function onLinkClick(e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a || (state.modal && state.modal.contains(a))) return;
+    if (!leavesPage(a) || !canShow()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    state.pendingHref = a.href;
+    show('link_click');
+  }
+
   function isTouch() {
     return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
   }
@@ -211,6 +255,9 @@
     state.modal = null;
     document.removeEventListener('keydown', onKey, true);
     if (reason) ga('callback_popup_closed', { reason: reason, form_name: formName(state.form) });
+    var go = state.pendingHref;
+    state.pendingHref = null;
+    if (go && reason && reason !== 'carry_on') { setTimeout(function () { location.href = go; }, 60); }
   }
 
   function onKey(e) { if (e.key === 'Escape') close('escape'); }
@@ -334,6 +381,8 @@
   document.addEventListener('change', onFieldActivity, true);
   document.addEventListener('submit', onSubmit, true);
   document.addEventListener('mouseout', onMouseOut);
+  document.addEventListener('mousemove', onMouseMove, { passive: true });
+  document.addEventListener('click', onLinkClick, true);
   window.addEventListener('popstate', onPopState);
 
   window.MPExitCallback = {
