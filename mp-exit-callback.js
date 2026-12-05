@@ -1,5 +1,5 @@
 /*
-  Miller & Partner - quote form exit callback (mp-exit-callback.js) v3
+  Miller & Partner - quote form exit callback (mp-exit-callback.js) v4
   Shows a "Form too long?" callback box when someone has started a quote form
   and then tries to leave the page without submitting it.
   Desktop: cursor moves up into the header/nav area, leaves the window, or the
@@ -15,7 +15,7 @@
   var CFG = {
     endpoint: 'https://formspree.io/f/mjyyrbbb',
     sessionKey: 'mpExitCbShown',
-    minArmDelayMs: 800,
+    minArmDelayMs: 0,
     navZoneFallback: 140,
     debug: false
   };
@@ -143,7 +143,8 @@
 
   function onMouseOut(e) {
     if (e.relatedTarget || e.toElement) return;
-    if (e.clientY > 8) return;
+    var movingUp = state.lastY !== null && e.clientY <= state.lastY;
+    if (e.clientY > window.innerHeight * 0.5 && !movingUp) return;
     if (canShow()) show('desktop_exit');
   }
 
@@ -171,7 +172,10 @@
     var prev = state.lastY;
     state.lastY = y;
     if (prev === null || y >= prev) return;
-    if (y <= navZone() && canShow()) show('nav_zone');
+    if (!canShow()) return;
+    var zone = navZone();
+    var fast = (prev - y) > 60;
+    if (y <= zone || (fast && y <= zone + 160)) show('nav_zone');
   }
 
   function leavesPage(a) {
@@ -388,6 +392,8 @@
 
   document.addEventListener('input', onFieldActivity, true);
   document.addEventListener('change', onFieldActivity, true);
+  document.addEventListener('keyup', onFieldActivity, true);
+  document.addEventListener('paste', function (e) { setTimeout(function () { onFieldActivity(e); }, 0); }, true);
   document.addEventListener('submit', onSubmit, true);
   document.addEventListener('mouseout', onMouseOut);
   document.addEventListener('mousemove', onMouseMove, { passive: true });
