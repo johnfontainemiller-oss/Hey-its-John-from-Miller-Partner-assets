@@ -1,11 +1,15 @@
 /*
-  Miller & Partner - quote form exit callback (mp-exit-callback.js) v5
+  Miller & Partner - quote form exit callback (mp-exit-callback.js) v6
   Shows a "Form too long?" callback box when someone has started a quote form
   and then actually tries to leave the page without submitting it:
   clicking or tapping any link off the page (Home, the logo, a menu item),
   or pressing the browser's back button (desktop and mobile).
   v5: mouse movement alone no longer triggers it - moving towards the top of
   the screen, hovering the menu or leaving the window does nothing.
+  v6: the back-button catch is set the moment someone clicks, taps or types in
+  a quote form. Chrome ignores a page's extra history step unless it was added
+  during a real click or key press, so arming it on autofill alone let Back
+  go straight past the box.
   Shown once per browser session. Sends to Formspree only if the visitor
   asks for a call. Fires GA4 events callback_popup_shown and callback_request.
   Written with no tag-like text so it is safe anywhere.
@@ -192,6 +196,14 @@
     }
   }
 
+  /* a real click, tap or key press inside a quote form: set the back-button
+     catch now, while Chrome counts it as the visitor's own action */
+  function onGesture(e) {
+    var t = e.target;
+    var f = t && t.closest ? t.closest('form') : null;
+    if (f && isQuoteForm(f)) armHistoryTrap();
+  }
+
   /* ---------- modal ---------- */
 
   function css() {
@@ -369,6 +381,9 @@
   document.addEventListener('keyup', onFieldActivity, true);
   document.addEventListener('paste', function (e) { setTimeout(function () { onFieldActivity(e); }, 0); }, true);
   document.addEventListener('submit', onSubmit, true);
+  document.addEventListener('pointerdown', onGesture, true);
+  document.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+  document.addEventListener('keydown', onGesture, true);
   document.addEventListener('click', onLinkClick, true);
   window.addEventListener('popstate', onPopState);
 
