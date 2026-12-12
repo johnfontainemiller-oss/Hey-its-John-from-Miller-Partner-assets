@@ -1,9 +1,11 @@
 /*
-  Miller & Partner - quote form exit callback (mp-exit-callback.js) v4
+  Miller & Partner - quote form exit callback (mp-exit-callback.js) v5
   Shows a "Form too long?" callback box when someone has started a quote form
-  and then tries to leave the page without submitting it.
-  Desktop: cursor moves up into the header/nav area, leaves the window, or the
-  visitor clicks any link off the page. Mobile: back button or link tap.
+  and then actually tries to leave the page without submitting it:
+  clicking or tapping any link off the page (Home, the logo, a menu item),
+  or pressing the browser's back button (desktop and mobile).
+  v5: mouse movement alone no longer triggers it - moving towards the top of
+  the screen, hovering the menu or leaving the window does nothing.
   Shown once per browser session. Sends to Formspree only if the visitor
   asks for a call. Fires GA4 events callback_popup_shown and callback_request.
   Written with no tag-like text so it is safe anywhere.
@@ -16,7 +18,6 @@
     endpoint: 'https://formspree.io/f/mjyyrbbb',
     sessionKey: 'mpExitCbShown',
     minArmDelayMs: 0,
-    navZoneFallback: 140,
     debug: false
   };
 
@@ -29,7 +30,8 @@
     historyArmed: false,
     modal: null,
     pendingHref: null,
-    lastY: null
+    pendingBack: false,
+    trapUrl: ''
   };
 
   function log() { if (CFG.debug && window.console) console.log.apply(console, ['[MPExitCallback]'].concat([].slice.call(arguments))); }
@@ -141,43 +143,6 @@
 
   /* ---------- exit triggers ---------- */
 
-  function onMouseOut(e) {
-    if (e.relatedTarget || e.toElement) return;
-    var movingUp = state.lastY !== null && e.clientY <= state.lastY;
-    if (e.clientY > window.innerHeight * 0.5 && !movingUp) return;
-    if (canShow()) show('desktop_exit');
-  }
-
-  function navZone() {
-    var best = 0;
-    var cands = document.querySelectorAll('header, nav, .mpn-wrap, .mpn-main, [class*="topbar"], [class*="top-bar"], [class*="header"], [id*="header"]');
-    for (var i = 0; i < cands.length && i < 80; i++) {
-      var r = cands[i].getBoundingClientRect();
-      if (r.height > 0 && r.height < 240 && r.bottom > 0 && r.top < 220 && r.bottom > best && r.bottom < 300) best = r.bottom;
-    }
-    return Math.max(best || CFG.navZoneFallback, 60);
-  }
-
-  function inNav(t) {
-    return !!(t && t.closest && t.closest('.mpn-wrap, .mpn-main, .mpn-nav, header, nav'));
-  }
-
-  function onMouseOver(e) {
-    if (state.modal) return;
-    if (inNav(e.target) && canShow()) show('nav_hover');
-  }
-
-  function onMouseMove(e) {
-    var y = e.clientY;
-    var prev = state.lastY;
-    state.lastY = y;
-    if (prev === null || y >= prev) return;
-    if (!canShow()) return;
-    var zone = navZone();
-    var fast = (prev - y) > 60;
-    if (y <= zone || (fast && y <= zone + 160)) show('nav_zone');
-  }
-
   function leavesPage(a) {
     var h = a.getAttribute('href') || '';
     if (!h || h.charAt(0) === '#' || /^(tel:|mailto:|sms:|javascript:)/i.test(h)) return false;
@@ -200,24 +165,28 @@
     show('link_click');
   }
 
-  function isTouch() {
-    return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-  }
-
+  /* Back button: once a form is started, one extra history entry is added for
+     this same page, so the first press of Back lands here instead of leaving. */
   function armHistoryTrap() {
-    if (state.historyArmed || !isTouch() || ss(true) === '1') return;
+    if (state.historyArmed || ss(true) === '1') return;
     try {
       history.pushState({ mpExitCb: 1 }, '', location.href);
+      state.trapUrl = location.href;
       state.historyArmed = true;
       log('history trap armed');
     } catch (e) {}
   }
 
-  function onPopState() {
+  function onPopState(e) {
     if (!state.historyArmed) return;
+    /* a jump link on the page (#section) also fires this - only a step back
+       to the page as it was before the extra entry counts as leaving */
+    if (e && e.state && e.state.mpExitCb) return;
+    if (location.href !== state.trapUrl) return;
     state.historyArmed = false;
     if (canShow()) {
-      show('mobile_back');
+      state.pendingBack = true;
+      show('back_button');
     } else {
       history.back();
     }
@@ -268,9 +237,14 @@
     state.modal = null;
     document.removeEventListener('keydown', onKey, true);
     if (reason) ga('callback_popup_closed', { reason: reason, form_name: formName(state.form) });
-    var go = state.pendingHref;
+    var go = state.pendingHref, back = state.pendingBack;
     state.pendingHref = null;
-    if (go && reason && reason !== 'carry_on') { setTimeout(function () { location.href = go; }, 60); }
+    state.pendingBack = false;
+    /* they were leaving: unless they chose to carry on with the form, let them go */
+    if (reason && reason !== 'carry_on') {
+      if (go) { setTimeout(function () { location.href = go; }, 60); }
+      else if (back) { setTimeout(function () { history.back(); }, 60); }
+    }
   }
 
   function onKey(e) { if (e.key === 'Escape') close('escape'); }
@@ -395,9 +369,6 @@
   document.addEventListener('keyup', onFieldActivity, true);
   document.addEventListener('paste', function (e) { setTimeout(function () { onFieldActivity(e); }, 0); }, true);
   document.addEventListener('submit', onSubmit, true);
-  document.addEventListener('mouseout', onMouseOut);
-  document.addEventListener('mousemove', onMouseMove, { passive: true });
-  document.addEventListener('mouseover', onMouseOver, { passive: true });
   document.addEventListener('click', onLinkClick, true);
   window.addEventListener('popstate', onPopState);
 
